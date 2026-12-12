@@ -29,7 +29,7 @@
 	end
 
 	if theme_ver == "" then
-		local status_content = fs.readfile(db_file) or ""
+		local status_content = (fs.readfile(db_file) or "") .. "\n\n"
 		local block = status_content:match("Package:%s*luci%-theme%-liquid(.-)\n\n") or ""
 		theme_ver = block:match("\nVersion:%s*([^\r\n]+)") or ""
 		if theme_ver ~= "" and db_mtime > 0 then
