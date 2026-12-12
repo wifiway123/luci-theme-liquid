@@ -1,6 +1,13 @@
 name: OpenWrt-Theme-Build-21.02
 
 on:
+  push:
+    branches:
+      - openwrt-21.02
+    paths-ignore:
+      - 'Makefile'
+      - '.github/workflows/**'
+      - 'README.md'
   workflow_dispatch:
     inputs:
       chosen-os:
@@ -56,12 +63,35 @@ jobs:
           rm -f sdk.tar.xz
 
       - name: Update feeds and clone theme
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd sdk
           ./scripts/feeds update -a
           ./scripts/feeds install -a
           rm -rf package/${{ env.PLUGIN_NAME }}
-          git clone -b ${{ env.TARGET_BRANCH }} https://github.com/${{ github.repository }}.git package/${{ env.PLUGIN_NAME }}
+          git clone -b ${{ env.TARGET_BRANCH }} "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git" package/${{ env.PLUGIN_NAME }}
+
+      - name: Bump PKG_RELEASE and push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd sdk/package/${{ env.PLUGIN_NAME }}
+          VER=$(grep '^PKG_VERSION' Makefile | head -1 | cut -d= -f2 | tr -d ' \r')
+          REL=$(grep '^PKG_RELEASE' Makefile | head -1 | cut -d= -f2 | tr -d ' \r')
+          NEW_REL=$((REL + 1))
+
+          sed -i "s/^PKG_RELEASE:=.*/PKG_RELEASE:=${NEW_REL}/" Makefile
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git"
+          git add Makefile
+          git commit -m "chore: bump PKG_RELEASE to ${NEW_REL} [skip ci]"
+          git push origin HEAD:${{ env.TARGET_BRANCH }}
+
+          sed -i "s/^PKG_VERSION:=.*/PKG_VERSION:=${VER}-${NEW_REL}/" Makefile
+          echo "VER=${VER}" >> $GITHUB_ENV
+          echo "REL=${NEW_REL}" >> $GITHUB_ENV
 
       - name: Verify Makefile and configure
         run: |
@@ -83,10 +113,11 @@ jobs:
         if: success() && !cancelled()
         run: |
           mkdir -p pkgs
-          find sdk/bin/packages -name "${{ env.PLUGIN_NAME }}*.ipk" -exec cp {} pkgs/ \;
+          SRC=$(find sdk/bin/packages -name "${{ env.PLUGIN_NAME }}*.ipk" | head -n1)
+          [ -n "$SRC" ] || { echo "::error::未找到生成的 .ipk 文件"; exit 1; }
+          cp "$SRC" "pkgs/${{ env.PLUGIN_NAME }}_${VER}-${REL}_all.ipk"
           echo "=== 编译产物 ==="
           ls -lh pkgs/
-          [ -n "$(ls -A pkgs)" ] || { echo "::error::未找到生成的 .ipk 文件"; exit 1; }
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
