@@ -4,10 +4,9 @@ on:
   push:
     branches:
       - openwrt-21.02
-    paths-ignore:
-      - 'Makefile'
-      - '.github/workflows/**'
-      - 'README.md'
+    paths:
+      - 'htdocs/**'
+      - 'luasrc/**'
   workflow_dispatch:
     inputs:
       chosen-os:
@@ -125,6 +124,7 @@ jobs:
         with:
           name: pkgs-21.02
           path: pkgs/
+          retention-days: 1
 
   release:
     needs: build
