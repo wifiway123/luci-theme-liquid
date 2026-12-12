@@ -45,15 +45,18 @@ jobs:
       - name: Initialization environment
         env:
           DEBIAN_FRONTEND: noninteractive
-          CHOSEN_OS: ${{ inputs.chosen-os }}
+          CHOSEN_OS: ${{ inputs.chosen-os || 'ubuntu-22.04' }}
         run: |
           sudo -E apt -qq update -y
           sudo -E apt -qq install $(curl -fsSL https://raw.githubusercontent.com/zouyq/openwrt-build-action/main/dep/${CHOSEN_OS}) -y
           sudo -E apt -qq install gettext -y
           sudo timedatectl set-timezone "$TZ"
 
-      - name: Clone OpenWrt 21.02 source
-        run: git clone https://github.com/openwrt/openwrt.git -b ${{ env.OP_BRANCH }} --depth 1 openwrt
+      - name: Clone OpenWrt 21.02 and theme source
+        run: |
+          git clone https://github.com/openwrt/openwrt.git -b ${{ env.OP_BRANCH }} --depth 1 openwrt
+          git clone -b ${{ env.TARGET_BRANCH }} https://github.com/${{ github.repository }}.git openwrt/package/${{ env.PLUGIN_NAME }}
+          test -f openwrt/package/${{ env.PLUGIN_NAME }}/Makefile
 
       - name: Update and Install feeds
         run: |
@@ -61,13 +64,11 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Load theme and configuration
+      - name: Load configuration
         run: |
           cd openwrt
-          rm -f .config
-          rm -rf package/${{ env.PLUGIN_NAME }}
-          git clone -b ${{ env.TARGET_BRANCH }} https://github.com/${{ github.repository }}.git package/${{ env.PLUGIN_NAME }}
-          echo "CONFIG_TARGET_x86=y" >> .config
+          rm -rf tmp .config
+          echo "CONFIG_TARGET_x86=y" > .config
           echo "CONFIG_TARGET_x86_64=y" >> .config
           echo "CONFIG_TARGET_x86_64_DEVICE_generic=y" >> .config
           echo "CONFIG_PACKAGE_${{ env.PLUGIN_NAME }}=y" >> .config
@@ -86,7 +87,7 @@ jobs:
           cd openwrt
           make tools/install -j$(nproc)
           make toolchain/install -j$(nproc)
-          make package/luci/compile -j$(nproc)
+          make package/feeds/luci/luci-base/host/compile -j$(nproc)
           make package/${{ env.PLUGIN_NAME }}/compile -j1 V=s
 
       - name: Organize and upload artifacts
@@ -96,6 +97,7 @@ jobs:
           find openwrt/bin/packages -name "${{ env.PLUGIN_NAME }}*.ipk" -exec cp {} pkgs/ \;
           echo "=== 编译产物 ==="
           ls -lh pkgs/
+          [ -n "$(ls -A pkgs)" ] || { echo "::error::未找到生成的 .ipk 文件"; exit 1; }
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -128,9 +130,10 @@ jobs:
           find artifacts -type f -name "*.ipk" -exec cp {} release-pkgs/ \;
           echo "=== 最终产物 ==="
           ls -lh release-pkgs/
+          [ -n "$(ls -A release-pkgs)" ] || { echo "::error::release-pkgs 目录为空"; exit 1; }
 
-          VER=$(grep '^PKG_VERSION' Makefile | head -1 | cut -d= -f2 | tr -d ' ')
-          REL=$(grep '^PKG_RELEASE' Makefile | head -1 | cut -d= -f2 | tr -d ' ')
+          VER=$(grep '^PKG_VERSION' Makefile | head -1 | cut -d= -f2 | tr -d ' \r')
+          REL=$(grep '^PKG_RELEASE' Makefile | head -1 | cut -d= -f2 | tr -d ' \r')
           TAG="OpenWRT21.02-${{ env.PLUGIN_NAME }}-v${VER}-r${REL}"
           echo "TAG=${TAG}" >> $GITHUB_ENV
           echo "=== tag: ${TAG} ==="
@@ -138,7 +141,7 @@ jobs:
       - name: Generate changelog
         id: changelog
         run: |
-          PREV_TAG=$(git tag -l "OpenWRT21.02-*" --sort=-creatordate | head -n1)
+          PREV_TAG=$(git tag -l "OpenWRT21.02-*" --sort=-creatordate | grep -v "^${TAG}$" | head -n1 || true)
           echo "上一个 tag: ${PREV_TAG:-无}"
 
           {
@@ -169,16 +172,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if git rev-parse "refs/tags/${TAG}" >/dev/null 2>&1; then
-            git tag -d "${TAG}"
-            git push --delete origin "${TAG}" 2>/dev/null || true
-          fi
-          git tag "${TAG}"
-          git push origin "${TAG}"
-
           gh release delete "${TAG}" --repo "${{ github.repository }}" --yes --cleanup-tag 2>/dev/null || true
+          git push --delete origin "${TAG}" 2>/dev/null || true
+
           gh release create "${TAG}" \
             --repo "${{ github.repository }}" \
+            --target "${{ env.TARGET_BRANCH }}" \
             --title "${TAG}" \
             --notes-file release-body.md \
             release-pkgs/*
