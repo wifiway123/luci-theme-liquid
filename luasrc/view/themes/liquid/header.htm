@@ -54,7 +54,7 @@
 	local cfg_mode          = uci:get("liquid", "main", "mode")          or uci:get_first("liquid", "liquid", "mode")          or "auto"
 	local cfg_accent        = uci:get("liquid", "main", "accent")        or uci:get_first("liquid", "liquid", "accent")        or "blue"
 	local cfg_accent_custom = uci:get("liquid", "main", "accent_custom") or uci:get_first("liquid", "liquid", "accent_custom") or ""
-	local cfg_bing          = uci:get("liquid", "main", "bing")          or uci:get_first("liquid", "liquid", "bing")          or "0"
+	local cfg_bing          = uci:get("liquid", "main", "bing")          or uci:get_first("liquid", "liquid", "bing")          or "1"
 	local cfg_glass_opacity = uci:get("liquid", "main", "glass_opacity") or uci:get_first("liquid", "liquid", "glass_opacity") or ""
 
 	local bing_style = ""
