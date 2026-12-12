@@ -1,0 +1,221 @@
+<%#
+ Copyright 2026 然后七年 <69092025+zzsj0928@users.noreply.github.com>
+ Licensed to the public under the Apache License 2.0.
+ OpenWrt 21.02 Lua Port
+-%>
+<%
+	local sys   = require "luci.sys"
+	local util  = require "luci.util"
+	local http  = require "luci.http"
+	local disp  = require "luci.dispatcher"
+	local fs    = require "nixio.fs"
+	local uci   = require "luci.model.uci".cursor()
+	local ver   = require "luci.version"
+
+	local boardinfo = util.ubus("system", "board") or {}
+
+	-- 读取包数据库版本号并缓存到 /tmp
+	local theme_ver = ""
+	local db_file = "/usr/lib/opkg/status"
+	local st = fs.stat(db_file)
+	local db_mtime = (st and st.type == "reg") and st.mtime or 0
+
+	if db_mtime > 0 then
+		local cache = fs.readfile("/tmp/liquid-version.cache") or ""
+		local cm_time, cm_ver = cache:match("^(%d+)%s+(.*)$")
+		if cm_time and tostring(db_mtime) == cm_time then
+			theme_ver = cm_ver
+		end
+	end
+
+	if theme_ver == "" then
+		local status_content = fs.readfile(db_file) or ""
+		local block = status_content:match("Package:%s*luci%-theme%-liquid(.-)\n\n") or ""
+		theme_ver = block:match("\nVersion:%s*([^\r\n]+)") or ""
+		if theme_ver ~= "" and db_mtime > 0 then
+			fs.writefile("/tmp/liquid-version.cache", string.format("%d %s", db_mtime, theme_ver))
+		end
+	end
+	if theme_ver == "" then theme_ver = "?" end
+
+	-- CSS 缓存击穿签名
+	local css_st = fs.stat("/www/luci-static/liquid/cascade.css")
+	local css_ver = theme_ver
+	if css_st and css_st.type == "reg" then
+		css_ver = css_ver .. string.format("-%x%x", css_st.mtime, css_st.size)
+	end
+
+	http.prepare_content("text/html; charset=UTF-8")
+
+	local node = disp.context.dispatched
+	local ptitle = node and node.title or nil
+
+	-- 读取 UCI 主题配置
+	local cfg_mode          = uci:get("liquid", "main", "mode")          or uci:get_first("liquid", "liquid", "mode")          or "auto"
+	local cfg_accent        = uci:get("liquid", "main", "accent")        or uci:get_first("liquid", "liquid", "accent")        or "blue"
+	local cfg_accent_custom = uci:get("liquid", "main", "accent_custom") or uci:get_first("liquid", "liquid", "accent_custom") or ""
+	local cfg_bing          = uci:get("liquid", "main", "bing")          or uci:get_first("liquid", "liquid", "bing")          or "0"
+	local cfg_glass_opacity = uci:get("liquid", "main", "glass_opacity") or uci:get_first("liquid", "liquid", "glass_opacity") or ""
+
+	local bing_style = ""
+	local bing_ok = "0"
+	local accent_custom_style = ""
+	local glass_opacity_style = ""
+
+	if cfg_accent == "custom" and cfg_accent_custom ~= "" then
+		accent_custom_style = string.format(":root{--accent-custom:%s;}", cfg_accent_custom)
+	end
+
+	if cfg_glass_opacity ~= "" then
+		local op = tonumber(cfg_glass_opacity) or 40
+		if op < 0 then op = 0 end
+		if op > 100 then op = 100 end
+		local f_light = string.format("%.2f", op / 42)
+		local f_dark  = string.format("%.2f", op / 40)
+		glass_opacity_style = string.format(':root[data-darkmode="false"]{--glass-opacity:%s;}:root[data-darkmode="true"]{--glass-opacity:%s;}', f_light, f_dark)
+	end
+
+	-- Bing 每日壁纸逻辑
+	if cfg_bing == "1" then
+		sys.call("mkdir -p /tmp/liquid && ln -sfn /tmp/liquid /www/liquid-cache")
+		local today = os.date("%Y%m%d")
+		if today and today ~= "" then
+			local bing_file = string.format("/tmp/liquid/bing-%s.jpg", today)
+			if fs.stat(bing_file) then
+				bing_style = string.format(":root{--liquid-bing:url('/liquid-cache/bing-%s.jpg');}", today)
+				bing_ok = "1"
+				sys.call(string.format('ls /tmp/liquid/bing-*.jpg 2>/dev/null | grep -v "bing-%s.jpg" | xargs rm -f 2>/dev/null', today))
+			else
+				sys.call('wget -qO /tmp/liquid-bing-api.json -T 8 "https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1&mkt=zh-CN"')
+				local api = fs.readfile("/tmp/liquid-bing-api.json") or ""
+				local urlbase = api:match('"urlbase"%s*:%s*"([^"]+)"')
+				if urlbase then
+					local u = string.format("https://www.bing.com%s_1920x1080.jpg", urlbase)
+					sys.call(string.format('wget -qO "%s" -T 20 "%s"', bing_file, u))
+					if fs.stat(bing_file) then
+						bing_style = string.format(":root{--liquid-bing:url('/liquid-cache/bing-%s.jpg');}", today)
+						bing_ok = "1"
+						sys.call(string.format('ls /tmp/liquid/bing-*.jpg 2>/dev/null | grep -v "bing-%s.jpg" | xargs rm -f 2>/dev/null', today))
+					end
+				end
+			end
+		end
+	end
+
+	local req_path = table.concat(disp.context.requestpath or {}, "-")
+	local has_root_pwd = true
+	if sys.process.info("uid") == 0 then
+		local sp = sys.user.getpasswd("root")
+		if sp == "" or sp == nil then
+			has_root_pwd = false
+		end
+	end
+-%>
+
+<!DOCTYPE html>
+<html lang="<%=luci.i18n.context.lang%>">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="darkreader-lock">
+<meta name="theme-color" content="#f8f9fb" />
+<% if glass_opacity_style ~= "" then %><style><%=glass_opacity_style%></style><% end %>
+<% if bing_style ~= "" then %><style><%=bing_style%></style><% end %>
+<% if accent_custom_style ~= "" then %><style><%=accent_custom_style%></style><% end %>
+<script>
+	(function () {
+		try {
+			if ('scrollRestoration' in history)
+				history.scrollRestoration = 'manual';
+			var m = "<%=cfg_mode%>";
+			var a = "<%=cfg_accent%>";
+			if (!m)
+				m = localStorage.getItem('liquid-theme-mode') || 'auto';
+			if (!a)
+				a = localStorage.getItem('liquid-accent') || 'blue';
+			var dark = (m == 'dark') || ((m != 'light') && window.matchMedia('(prefers-color-scheme: dark)').matches);
+			document.documentElement.setAttribute('data-darkmode', dark ? 'true' : 'false');
+			document.documentElement.setAttribute('data-liquid-mode', m);
+			document.documentElement.setAttribute('data-accent', a);
+			var tc = document.querySelector('meta[name="theme-color"]');
+			if (tc)
+				tc.setAttribute('content', dark ? '#151c2b' : '#f8f9fb');
+			if (window.MutationObserver) {
+				var _gRoot = document.documentElement;
+				var _gMql = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+				var _gMeta = document.querySelector('meta[name="color-scheme"]');
+				var _gSelf = false;
+				function _gWant() {
+					var mm = _gRoot.getAttribute('data-liquid-mode') || m;
+					return ((mm == 'dark') || ((mm != 'light') && _gMql && _gMql.matches)) ? 'true' : 'false';
+				}
+				new MutationObserver(function () {
+					if (_gSelf) return;
+					var want = _gWant();
+					if (_gRoot.getAttribute('data-darkmode') !== want) {
+						_gSelf = true;
+						_gRoot.setAttribute('data-darkmode', want);
+						_gSelf = false;
+					}
+					if (_gMeta && _gMeta.content !== (want == 'true' ? 'dark' : 'light'))
+						_gMeta.content = (want == 'true' ? 'dark' : 'light');
+				}).observe(_gRoot, { attributes: true, attributeFilter: ['data-darkmode'] });
+			}
+		} catch (e) {}
+	})();
+</script>
+<link rel="stylesheet" type="text/css" media="screen" href="<%=media%>/cascade.css?v=<%=css_ver%>" />
+<link rel="icon" href="<%=media%>/logo.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="<%=media%>/logo.png" />
+<script type="text/javascript" src="<%=url('admin/translations', luci.i18n.context.lang)%>"></script>
+<script type="text/javascript" src="<%=resource%>/cbi.js"></script>
+<title><%=util.striptags((boardinfo.hostname or "?") .. (ptitle and (" | " .. translate(ptitle)) or ""))%></title>
+<% if css then %>
+<style title="text/css"><%=css%></style>
+<% end %>
+</head>
+<body class="lang_<%=luci.i18n.context.lang%><% if blank_page then %> liquid-login<% end %>" data-page="<%=util.pcdata(req_path)%>" data-hostname="<%=util.striptags(boardinfo.hostname or "")%>" data-liquid-mode="<%=cfg_mode%>" data-liquid-accent="<%=cfg_accent%>" data-liquid-bing="<%=cfg_bing%>" data-liquid-bing-ok="<%=bing_ok%>" data-liquid-accent-custom="<%=cfg_accent_custom%>" data-liquid-glass-opacity="<%=cfg_glass_opacity%>">
+
+<p class="skiplink">
+<span id="skiplink1"><a href="#navigation"><%:Skip to navigation%></a></span>
+<span id="skiplink2"><a href="#content"><%:Skip to content%></a></span>
+</p>
+
+<% if not blank_page then %>
+<div id="menubar">
+	<h2 class="navigation"><a id="navigation" name="navigation"><%:Navigation%></a></h2>
+
+	<span class="hostname"><a href="/"><svg class="liquid-logo" viewBox="0 0 64 68" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><linearGradient id="liquid-lg-top" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--primary-color-high)" stop-opacity="0.85"/><stop offset="0.5" stop-color="var(--primary-color-high)" stop-opacity="0.4"/><stop offset="1" stop-color="var(--primary-color-low)" stop-opacity="0.92"/></linearGradient></defs><path d="M32 3 C46 20 57 30 57 42 a25 25 0 0 1 -50 0 C7 30 18 20 32 3 Z" fill="url(#liquid-lg-top)" stroke="rgba(255,255,255,0.7)" stroke-width="1.5"/><ellipse cx="23" cy="39" rx="9.5" ry="6" fill="#ffffff" opacity="0.6"/></svg><%=util.striptags(boardinfo.hostname or "?")%></a></span>
+	<span class="distversion"><%=ver.distversion%> <%=ver.distrevision%></span>
+	<span id="indicators"></span>
+</div>
+
+<div id="modemenu" style="display:none"></div>
+
+<div id="maincontainer">
+	<div id="mainmenu"></div>
+
+	<div id="maincontent">
+		<% if not has_root_pwd and req_path ~= "admin-system-admin" then %>
+		<div class="alert-message warning">
+			<h4><%:No password set!%></h4>
+			<p><%:There is no password set on this router. Please configure a root password to protect the web interface.%></p>
+			<% if disp.lookup("admin/system/admin") then %>
+				<div class="right"><a class="btn" href="<%=url("admin/system/admin")%>"><%:Go to password configuration...%></a></div>
+			<% end %>
+		</div>
+		<% end %>
+
+		<% if boardinfo.rootfs_type == "initramfs" then %>
+		<div class="alert-message warning">
+			<h4><%:System running in recovery (initramfs) mode.%></h4>
+			<p><%:No changes to settings will be stored and are lost after rebooting. This mode should only be used to install a firmware upgrade%></p>
+			<% if disp.lookup("admin/system/flash") then %>
+			  <div class="right"><a class="btn" href="<%=url("admin/system/flash")%>"><%:Go to firmware upgrade...%></a></div>
+			<% end %>
+		</div>
+		<% end %>
+
+		<div id="tabmenu" style="display:none"></div>
+<% end %>
