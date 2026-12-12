@@ -5620,3 +5620,92 @@ body[data-page="admin-network-network"]
 	table.liquid-grid tr > td.cbi-section-actions > div > * {
 	margin-left: 0 !important;
 }
+/* === OpenWrt 21.02 移动端适配补丁（最终版） === */
+@media screen and (max-width: 600px) {
+  /* 1. 全局隐藏 21.02 手机端错位的旧版 CBI 表头 */
+  .cbi-section-table-titles,
+  .tr.cbi-section-table-titles,
+  tr.cbi-section-table-titles {
+    display: none !important;
+  }
+
+  /* 2. PassWall 节点订阅表：对齐自带主题排版 */
+  #cbi-passwall-subscribe_list tr.cbi-section-table-row {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+  #cbi-passwall-subscribe_list tr.cbi-section-table-row > td {
+    display: block !important;
+    flex: 0 0 100% !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    padding: 2px 0 !important;
+    box-sizing: border-box !important;
+  }
+  #cbi-passwall-subscribe_list tr.cbi-section-table-row input:not([type="button"]):not([type="submit"]):not([type="checkbox"]) {
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+  }
+  #cbi-passwall-subscribe_list tr.cbi-section-table-row > td:has(.cbi-button):not(.cbi-section-actions) {
+    flex: 0 0 calc(50% - 4px) !important;
+    width: calc(50% - 4px) !important;
+    max-width: calc(50% - 4px) !important;
+  }
+  #cbi-passwall-subscribe_list tr.cbi-section-table-row > td:has(.cbi-button):not(.cbi-section-actions) .cbi-button {
+    width: 100% !important;
+    white-space: nowrap !important;
+    margin: 4px 0 0 0 !important;
+    box-sizing: border-box !important;
+  }
+  #cbi-passwall-subscribe_list tr.cbi-section-table-row > td.cbi-section-actions {
+    flex: 0 0 100% !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    order: 99 !important;
+    padding-top: 6px !important;
+  }
+  #cbi-passwall-subscribe_list tr.cbi-section-table-row > td.cbi-section-actions > div {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 8px !important;
+  }
+
+  /* 3. 消除节点列表页按钮底部 GPU 合成撕裂黑线 */
+  body[data-page="admin-services-passwall-node_list"] .cbi-section,
+  body[data-page="admin-services-passwall-node_list"] .cbi-section-node,
+  body[data-page="admin-services-passwall-node_list"] .cbi-button,
+  body[data-page="admin-services-passwall-node_list"] .btn {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  /* 4. 消除节点列表页横向滚动条：4 列自适应屏幕宽度，无需右滑 */
+  body[data-page="admin-services-passwall-node_list"] .cbi-section-table:has(td.pw-remark) {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    table-layout: fixed !important;
+  }
+  body[data-page="admin-services-passwall-node_list"] .cbi-section-table:has(td.pw-remark) tr.cbi-section-table-row {
+    grid-template-columns: 32px minmax(0, 1fr) auto auto !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+  }
+  body[data-page="admin-services-passwall-node_list"] .cbi-section-table:has(td.pw-remark) tr.cbi-section-table-row > td {
+    min-width: 0 !important;
+    padding-left: 4px !important;
+    padding-right: 4px !important;
+    box-sizing: border-box !important;
+  }
+  body[data-page="admin-services-passwall-node_list"] tr.cbi-section-table-row > td.pw-remark {
+    word-break: break-word !important;
+    overflow-wrap: anywhere !important;
+  }
+}
