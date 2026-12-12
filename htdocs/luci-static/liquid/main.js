@@ -1,4 +1,16 @@
 'use strict';
+(function () {
+  try {
+    var b = document.body;
+    if (!b) return;
+    var a = localStorage.getItem('liquid-accent');
+    var c = localStorage.getItem('liquid-accent-custom');
+    var m = localStorage.getItem('liquid-theme-mode');
+    if (a) b.setAttribute('data-liquid-accent', a);
+    if (c) b.setAttribute('data-liquid-accent-custom', c);
+    if (m) b.setAttribute('data-liquid-mode', m);
+  } catch (e) {}
+})();
 
 /* Liquid glass theme — light / dark / auto mode switch.
  *
