@@ -1,3 +1,20 @@
+/* 显式切到浅色模式：深色反色环 */
+body[data-liquid-bing="1"][data-liquid-mode="light"] #liquid-bing-btn,
+body[data-liquid-bing="1"][data-liquid-mode="light"] .liquid-bing-btn {
+  outline: 2px solid rgba(17, 24, 39, 0.78) !important;
+  outline-offset: 1px !important;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9) !important;
+}
+
+/* 处于 auto（或未显式指定 mode）且系统为浅色：同样切为深色反色环 */
+@media (prefers-color-scheme: light) {
+  body[data-liquid-bing="1"]:not([data-liquid-mode="dark"]) #liquid-bing-btn,
+  body[data-liquid-bing="1"]:not([data-liquid-mode="dark"]) .liquid-bing-btn {
+    outline: 2px solid rgba(17, 24, 39, 0.78) !important;
+    outline-offset: 1px !important;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9) !important;
+  }
+}
 body.liquid-login #liquid-login-capsules {
   display: flex !important;
   justify-content: center !important;
