@@ -1,125 +1,107 @@
-{#
+<%#
  Copyright 2026 然后七年 <69092025+zzsj0928@users.noreply.github.com>
  Licensed to the public under the Apache License 2.0.
--#}
+ OpenWrt 21.02 Lua Port
+-%>
+<%
+	local util = require "luci.util"
+	local fs   = require "nixio.fs"
+	local ver  = require "luci.version"
 
-{%
-	import * as fs from 'fs';
-	import { popen } from 'fs';
-%}
+	local boardinfo = util.ubus("system", "board") or {}
 
-{%
-	const boardinfo = ubus.call('system', 'board') ?? {};
-%}
+	-- 读取版本号缓存
+	local theme_ver = ""
+	local db_file = "/usr/lib/opkg/status"
+	local st = fs.stat(db_file)
+	local db_mtime = (st and st.type == "reg") and st.mtime or 0
 
-{%
-	/* 从包数据库读取版本号（支持 apk 和 opkg）。
-	   优化：mtime 校验 + /tmp 缓存，避免每次渲染 fork awk。
-	   包安装/卸载/升级会更新 db mtime → 缓存自动失效重建，版本零滞后。 */
-	let theme_ver = '';
-	let db_file = '/lib/apk/db/installed';
-	let db_mtime = 0;
-	let st = fs.stat(db_file);
-	if (st && st.type == 'file') {
-		db_mtime = st.mtime;
-	} else {
-		db_file = '/usr/lib/opkg/status';
-		st = fs.stat(db_file);
-		if (st && st.type == 'file')
-			db_mtime = st.mtime;
-	}
-	if (db_mtime > 0) {
-		let cm = match(fs.readfile('/tmp/liquid-version.cache') ?? '', /^(\d+) (.*)$/);
-		if (cm !== null && sprintf('%d', db_mtime) == cm[1])
-			theme_ver = cm[2];
-	}
-	if (theme_ver == '') {
-		let _vf = popen("awk '/^P:luci-theme-liquid$/{f=1;next} f&&/^V:/{print substr($0,3);exit}' " + db_file + " 2>/dev/null", "r");
-		if (_vf) { theme_ver = replace(_vf.read("all"), /\s+/, ""); _vf.close(); }
-		if (theme_ver == '') {
-			_vf = popen("awk '/^Package: luci-theme-liquid$/{f=1;next} f&&/^Version:/{print $2;exit}' /usr/lib/opkg/status 2>/dev/null", "r");
-			if (_vf) { theme_ver = replace(_vf.read("all"), /\s+/, ""); _vf.close(); }
-		}
-		if (theme_ver != '' && db_mtime > 0)
-			fs.writefile('/tmp/liquid-version.cache', sprintf('%d %s', db_mtime, theme_ver));
-	}
-	if (theme_ver == '') theme_ver = '?';
+	if db_mtime > 0 then
+		local cache = fs.readfile("/tmp/liquid-version.cache") or ""
+		local cm_time, cm_ver = cache:match("^(%d+)%s+(.*)$")
+		if cm_time and tostring(db_mtime) == cm_time then
+			theme_ver = cm_ver
+		end
+	end
 
-	/* 资源签名（缓存击穿）：同 header.ut，main.js 的 mtime+size 拼进 ?v=，
-	   文件更新后 URL 变化 → 客户端不再用旧缓存的 JS。 */
-	let js_st = fs.stat('/www/luci-static/liquid/main.js');
-	let js_ver = theme_ver;
-	if (js_st && js_st.type == 'file')
-		js_ver += sprintf('-%x%x', js_st.mtime, js_st.size);
+	if theme_ver == "" then
+		local status_content = fs.readfile(db_file) or ""
+		local block = status_content:match("Package:%s*luci%-theme%-liquid(.-)\n\n") or ""
+		theme_ver = block:match("\nVersion:%s*([^\r\n]+)") or ""
+		if theme_ver ~= "" and db_mtime > 0 then
+			fs.writefile("/tmp/liquid-version.cache", string.format("%d %s", db_mtime, theme_ver))
+		end
+	end
+	if theme_ver == "" then theme_ver = "?" end
 
-	/* 固件信息：优先读 /etc/os-release 的 FIRMWARE_URL（固件 release 链接）
-	   与 OPENWRT_RELEASE（固件版本文本），读不到时回退动态构造。
-	   锁屏与登录后 foot 横幅共用。 */
-	let fw_url = '';
-	let fw_text = '';
-	let fw_release = '';
-	let osrel = fs.readfile('/etc/os-release') ?? '';
-	let lines = split(osrel, '\n');
-	for (let i = 0; i < length(lines); i++) {
-		let m1 = match(lines[i], /^FIRMWARE_URL=(.*)$/);
-		if (m1 !== null)
-			fw_url = trim(m1[1], "\"\n\r");
-		let m2 = match(lines[i], /^OPENWRT_RELEASE=(.*)$/);
-		if (m2 !== null)
-			fw_text = trim(m2[1], "\"\n\r");
-	}
-	if (fw_url != '')
-		fw_release = fw_url;
-	else {
-		let fw_m = match(version.distversion ?? '', /OpenWrt[ \t]+([0-9]+\.[0-9]+(\.[0-9]+)?)/);
-		fw_release = (fw_m !== null)
-			? sprintf('https://downloads.openwrt.org/releases/%s/', fw_m[1])
-			: 'https://github.com/openwrt/openwrt/releases';
-	}
-	if (fw_text == '')
-		fw_text = sprintf('%s %s', version.distversion ?? '', version.distrevision ?? '');
+	-- main.js 缓存击穿签名
+	local js_st = fs.stat("/www/luci-static/liquid/main.js")
+	local js_ver = theme_ver
+	if js_st and js_st.type == "reg" then
+		js_ver = js_ver .. string.format("-%x%x", js_st.mtime, js_st.size)
+	end
 
-	/* LuCI release 链接：luciversion 为纯版本号（如 23.05.3）时链接对应
-	   release tag，否则（git 快照版本）回退官方 release 页 */
-	let luci_m = match(version.luciversion ?? '', /^([0-9]+\.[0-9]+(\.[0-9]+)?)$/);
-	let luci_release = (luci_m !== null)
-		? sprintf('https://github.com/openwrt/luci/releases/tag/v%s', luci_m[1])
-		: 'https://github.com/openwrt/luci/releases';
-%}
+	-- 读取 /etc/os-release 固件链接
+	local fw_url = ""
+	local fw_text = ""
+	local osrel = fs.readfile("/etc/os-release") or ""
+	for line in osrel:gmatch("[^\r\n]+") do
+		local m1 = line:match('^FIRMWARE_URL=(.*)$')
+		if m1 then fw_url = m1:gsub('^["\']', ''):gsub('["\']$', '') end
+		local m2 = line:match('^OPENWRT_RELEASE=(.*)$')
+		if m2 then fw_text = m2:gsub('^["\']', ''):gsub('["\']$', '') end
+	end
 
-{% if (!blank_page): %}
+	local fw_release = ""
+	if fw_url ~= "" then
+		fw_release = fw_url
+	else
+		local dv = ver.distversion or ""
+		local fw_m = dv:match("OpenWrt%s+([0-9]+%.[0-9]+%.[0-9]+)") or dv:match("OpenWrt%s+([0-9]+%.[0-9]+)")
+		fw_release = fw_m and string.format("https://downloads.openwrt.org/releases/%s/", fw_m) or "https://github.com/openwrt/openwrt/releases"
+	end
+
+	if fw_text == "" then
+		fw_text = string.format("%s %s", ver.distversion or "", ver.distrevision or "")
+	end
+
+	local lv = ver.luciversion or ""
+	local luci_m = lv:match("^([0-9]+%.[0-9]+%.[0-9]+)$") or lv:match("^([0-9]+%.[0-9]+)$")
+	local luci_release = luci_m and string.format("https://github.com/openwrt/luci/releases/tag/v%s", luci_m) or "https://github.com/openwrt/luci/releases"
+%>
+
+<% if not blank_page then %>
 	<div class="luci-foot-spacer"></div>
 	</div><!-- /#maincontent -->
 </div><!-- /#maincontainer -->
-{% endif %}
+<% end %>
 
-{% if (blank_page): %}
+<% if blank_page then %>
 <p class="luci">
-	<a href="https://github.com/zzsj0928/luci-theme-liquid" target="_blank" rel="noopener">Liquid Theme {{ theme_ver }}</a>
+	<a href="https://github.com/zzsj0928/luci-theme-liquid" target="_blank" rel="noopener">Liquid Theme <%=theme_ver%></a>
 	<span class="luci-sep">·</span>
-	<a href="{{ fw_release }}" target="_blank" rel="noopener">{{ fw_text }}</a>
+	<a href="<%=fw_release%>" target="_blank" rel="noopener"><%=fw_text%></a>
 	<span class="luci-sep">·</span>
-	<span>Kernel: {{ boardinfo.kernel ?? '?' }}</span>
+	<span>Kernel: <%=boardinfo.kernel or "?"%></span>
 	<span class="luci-sep">·</span>
-	<a href="{{ luci_release }}" target="_blank" rel="noopener">{{ version.luciname }} {{ version.luciversion }}</a>
+	<a href="<%=luci_release%>" target="_blank" rel="noopener"><%=ver.luciname%> <%=ver.luciversion%></a>
 </p>
-{% endif %}
-{% if (!blank_page): %}
+<% else %>
 <p class="luci luci-foot">
-	<a class="liquid-version-link luci-theme-ver" data-ver="{{ theme_ver }}" href="https://github.com/zzsj0928/luci-theme-liquid" target="_blank" rel="noopener">Liquid Theme {{ theme_ver }}</a>
+	<a class="liquid-version-link luci-theme-ver" data-ver="<%=theme_ver%>" href="https://github.com/zzsj0928/luci-theme-liquid" target="_blank" rel="noopener">Liquid Theme <%=theme_ver%></a>
 	<span class="luci-sep luci-sep-fw">·</span>
-	<a class="luci-fw" href="{{ fw_release }}" target="_blank" rel="noopener">{{ fw_text }}</a>
+	<a class="luci-fw" href="<%=fw_release%>" target="_blank" rel="noopener"><%=fw_text%></a>
 	<span class="luci-sep">·</span>
-	<span>Kernel: {{ boardinfo.kernel ?? '?' }}</span>
+	<span>Kernel: <%=boardinfo.kernel or "?"%></span>
 	<span class="luci-sep">·</span>
-	<a href="{{ luci_release }}" target="_blank" rel="noopener">{{ version.luciname }} {{ version.luciversion }}</a>
+	<a href="<%=luci_release%>" target="_blank" rel="noopener"><%=ver.luciname%> <%=ver.luciversion%></a>
 </p>
-{% endif %}
+<% end %>
 
-{% if (!blank_page): %}
+<% if not blank_page then %>
 <script>L.require('menu-liquid')</script>
-{% endif %}
-<script type="text/javascript" src="{% print(media); %}/main.js?v={% print(js_ver); %}"></script>
+<% end %>
+<script type="text/javascript" src="<%=media%>/main.js?v=<%=js_ver%>"></script>
 
 </body>
 </html>
