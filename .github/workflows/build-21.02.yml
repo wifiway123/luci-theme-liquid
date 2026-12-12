@@ -1,0 +1,224 @@
+name: OpenWrt-Theme-Build-21.02
+
+on:
+  workflow_dispatch:
+    inputs:
+      ssh:
+        description: 'SSH connection to Actions'
+        required: false
+        default: 'false'
+      chosen-os:
+        required: true
+        default: ubuntu-20.04
+        type: choice
+        options:
+          - ubuntu-20.04
+          - ubuntu-22.04
+
+permissions:
+  contents: write
+  actions: write
+
+env:
+  TZ: Asia/Shanghai
+  PLUGIN_NAME: luci-theme-liquid
+  OP_BRANCH: openwrt-21.02
+  TARGET_BRANCH: openwrt-21.02
+
+jobs:
+  build:
+    runs-on: ${{ inputs.chosen-os || 'ubuntu-20.04' }}
+
+    steps:
+      - name: Maximize build space
+        uses: easimon/maximize-build-space@master
+        with:
+          root-reserve-mb: 512
+          swap-size-mb: 1024
+          overprovision-lvm: 'true'
+          remove-dotnet: 'true'
+          remove-android: 'true'
+          remove-haskell: 'true'
+          remove-codeql: 'true'
+          remove-docker-images: 'true'
+
+      - name: Initialization environment
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          CHOSEN_OS: ${{ inputs.chosen-os }}
+        run: |
+          sudo -E apt -qq update -y
+          sudo -E apt -qq install $(curl -fsSL https://raw.githubusercontent.com/zouyq/openwrt-build-action/main/dep/${CHOSEN_OS}) -y
+          sudo -E apt -qq install gettext -y
+          sudo timedatectl set-timezone "$TZ"
+
+      - name: Clone OpenWrt 21.02 source
+        run: git clone https://github.com/openwrt/openwrt.git -b ${{ env.OP_BRANCH }} --depth 1 openwrt
+
+      - name: Update and Install feeds
+        run: |
+          cd openwrt
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Load theme and configuration
+        run: |
+          cd openwrt
+          rm -f .config
+          rm -rf package/${{ env.PLUGIN_NAME }}
+          git clone -b ${{ env.TARGET_BRANCH }} https://github.com/${{ github.repository }}.git package/${{ env.PLUGIN_NAME }}
+          echo "CONFIG_TARGET_x86=y" >> .config
+          echo "CONFIG_TARGET_x86_64=y" >> .config
+          echo "CONFIG_TARGET_x86_64_DEVICE_generic=y" >> .config
+          echo "CONFIG_PACKAGE_${{ env.PLUGIN_NAME }}=y" >> .config
+          echo "CONFIG_LUCI_LANG_zh_Hans=y" >> .config
+          make defconfig
+
+      - name: SSH connection to Actions
+        uses: lhotari/action-upterm@v1
+        if: github.event.inputs.ssh == 'true'
+        with:
+          limit-access-to-actor: true
+          wait-timeout-minutes: 5
+
+      - name: Compile theme package
+        run: |
+          cd openwrt
+          make tools/install -j$(nproc)
+          make toolchain/install -j$(nproc)
+          make package/luci/compile -j$(nproc)
+          make package/${{ env.PLUGIN_NAME }}/compile -j1 V=s
+
+      - name: Organize and upload artifacts
+        if: success() && !cancelled()
+        run: |
+          mkdir -p pkgs
+          find openwrt/bin/packages -name "${{ env.PLUGIN_NAME }}*.ipk" -exec cp {} pkgs/ \;
+          echo "=== 编译产物 ==="
+          ls -lh pkgs/
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        if: success() && !cancelled()
+        with:
+          name: pkgs-21.02
+          path: pkgs/
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    if: always() && needs.build.result == 'success'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
+          fetch-depth: 0
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: pkgs-*
+
+      - name: Collect packages
+        id: collect
+        run: |
+          mkdir -p release-pkgs
+          find artifacts -type f -name "*.ipk" -exec cp {} release-pkgs/ \;
+          echo "=== 最终产物 ==="
+          ls -lh release-pkgs/
+
+          VER=$(grep '^PKG_VERSION' Makefile | head -1 | cut -d= -f2 | tr -d ' ')
+          REL=$(grep '^PKG_RELEASE' Makefile | head -1 | cut -d= -f2 | tr -d ' ')
+          TAG="OpenWRT21.02-${{ env.PLUGIN_NAME }}-v${VER}-r${REL}"
+          echo "TAG=${TAG}" >> $GITHUB_ENV
+          echo "=== tag: ${TAG} ==="
+
+      - name: Generate changelog
+        id: changelog
+        run: |
+          PREV_TAG=$(git tag -l "OpenWRT21.02-*" --sort=-creatordate | head -n1)
+          echo "上一个 tag: ${PREV_TAG:-无}"
+
+          {
+            echo "适用于 OpenWrt 21.02（Lua 版 LuCI 环境，全架构通用 all.ipk）。"
+            echo ""
+            echo "# ${TAG}"
+            echo ""
+            if [ -n "$PREV_TAG" ]; then
+              echo "## 变更 (${PREV_TAG} → ${TAG})"
+              echo ""
+              git log "${PREV_TAG}..HEAD" --pretty=format:"- %s" --no-merges
+              echo ""
+            else
+              echo "## 首次发布"
+              echo ""
+              git log --pretty=format:"- %s" --no-merges -15
+              echo ""
+            fi
+            echo ""
+            echo "## 产物"
+            echo ""
+            echo "| 文件 | 说明 |"
+            echo "|------|------|"
+            find release-pkgs -type f -printf "| %f | OpenWrt 21.02 通用安装包 |\n" | sort
+          } > release-body.md
+
+      - name: Create tag and release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if git rev-parse "refs/tags/${TAG}" >/dev/null 2>&1; then
+            git tag -d "${TAG}"
+            git push --delete origin "${TAG}" 2>/dev/null || true
+          fi
+          git tag "${TAG}"
+          git push origin "${TAG}"
+
+          gh release delete "${TAG}" --repo "${{ github.repository }}" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "${TAG}" \
+            --repo "${{ github.repository }}" \
+            --title "${TAG}" \
+            --notes-file release-body.md \
+            release-pkgs/*
+
+      - name: Clean old releases (keep 30)
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release list --repo "${{ github.repository }}" --limit 100 \
+            --json tagName,createdAt \
+            --jq '.[] | "\(.createdAt) \(.tagName)"' \
+            | sort -r > /tmp/releases.txt
+          TOTAL=$(wc -l < /tmp/releases.txt)
+          if [ "$TOTAL" -gt 30 ]; then
+            tail -n +31 /tmp/releases.txt | while read -r line; do
+              OLD_TAG=$(echo "$line" | cut -d' ' -f2-)
+              [ "$OLD_TAG" = "${{ env.TAG }}" ] && continue
+              gh release delete "${OLD_TAG}" --repo "${{ github.repository }}" --yes --cleanup-tag 2>/dev/null || true
+            done
+          fi
+
+      - name: Clean old workflow runs (keep 15)
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          REPO="${{ github.repository }}"
+          NOW=$(date +%s)
+          curl -s -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            "https://api.github.com/repos/${REPO}/actions/runs?per_page=100&status=completed" \
+            > /tmp/runs.json
+          SELF="${{ github.run_id }}"
+          jq -r --argjson now "$NOW" --arg self "$SELF" '
+            .workflow_runs | to_entries[] |
+            select(.value.id != ($self|tonumber)) |
+            .key as $i | .value.id as $id |
+            (.value.created_at | fromdateiso8601) as $ct |
+            if (($now - $ct) / 86400 > 180) or ($i >= 15) then "\($id)" else empty end
+          ' /tmp/runs.json | while read -r RID; do
+            curl -s -X DELETE -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+              "https://api.github.com/repos/${REPO}/actions/runs/${RID}" -o /dev/null
+          done
