@@ -3,10 +3,6 @@ name: OpenWrt-Theme-Build-21.02
 on:
   workflow_dispatch:
     inputs:
-      ssh:
-        description: 'SSH connection to Actions'
-        required: false
-        default: 'false'
       chosen-os:
         required: true
         default: ubuntu-22.04
@@ -22,79 +18,58 @@ permissions:
 env:
   TZ: Asia/Shanghai
   PLUGIN_NAME: luci-theme-liquid
-  OP_BRANCH: openwrt-21.02
   TARGET_BRANCH: openwrt-21.02
+  SDK_URL: https://downloads.openwrt.org/releases/21.02.7/targets/x86/64/openwrt-sdk-21.02.7-x86-64_gcc-8.4.0_musl.Linux-x86_64.tar.xz
 
 jobs:
   build:
     runs-on: ${{ inputs.chosen-os || 'ubuntu-22.04' }}
 
     steps:
-      - name: Maximize build space
-        uses: easimon/maximize-build-space@master
-        with:
-          root-reserve-mb: 512
-          swap-size-mb: 1024
-          overprovision-lvm: 'true'
-          remove-dotnet: 'true'
-          remove-android: 'true'
-          remove-haskell: 'true'
-          remove-codeql: 'true'
-          remove-docker-images: 'true'
-
-      - name: Initialization environment
+      - name: Install dependencies
         env:
           DEBIAN_FRONTEND: noninteractive
-          CHOSEN_OS: ${{ inputs.chosen-os || 'ubuntu-22.04' }}
         run: |
-          sudo -E apt -qq update -y
-          sudo -E apt -qq install $(curl -fsSL https://raw.githubusercontent.com/zouyq/openwrt-build-action/main/dep/${CHOSEN_OS}) -y
-          sudo -E apt -qq install gettext -y
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y build-essential gawk gettext git libncurses5-dev libssl-dev python3 unzip wget xz-utils zlib1g-dev
           sudo timedatectl set-timezone "$TZ"
 
-      - name: Clone OpenWrt 21.02 and theme source
+      - name: Download OpenWrt 21.02.7 SDK
         run: |
-          git clone https://github.com/openwrt/openwrt.git -b ${{ env.OP_BRANCH }} --depth 1 openwrt
-          git clone -b ${{ env.TARGET_BRANCH }} https://github.com/${{ github.repository }}.git openwrt/package/${{ env.PLUGIN_NAME }}
-          test -f openwrt/package/${{ env.PLUGIN_NAME }}/Makefile
+          wget -qO sdk.tar.xz "${{ env.SDK_URL }}"
+          mkdir -p sdk
+          tar -xf sdk.tar.xz -C sdk --strip-components=1
+          rm -f sdk.tar.xz
 
-      - name: Update and Install feeds
+      - name: Update LuCI feed and clone theme
         run: |
-          cd openwrt
-          ./scripts/feeds update -a
-          ./scripts/feeds install -a
+          cd sdk
+          ./scripts/feeds update luci
+          ./scripts/feeds install -a -p luci
+          rm -rf package/${{ env.PLUGIN_NAME }}
+          git clone -b ${{ env.TARGET_BRANCH }} https://github.com/${{ github.repository }}.git package/${{ env.PLUGIN_NAME }}
 
-      - name: Load configuration
+      - name: Verify Makefile and configure
         run: |
-          cd openwrt
+          cd sdk
           rm -rf tmp .config
-          echo "CONFIG_TARGET_x86=y" > .config
-          echo "CONFIG_TARGET_x86_64=y" >> .config
-          echo "CONFIG_TARGET_x86_64_DEVICE_generic=y" >> .config
-          echo "CONFIG_PACKAGE_${{ env.PLUGIN_NAME }}=y" >> .config
-          echo "CONFIG_LUCI_LANG_zh_Hans=y" >> .config
+          echo "=== 检查 Makefile 解析 ==="
+          make -C package/${{ env.PLUGIN_NAME }} TOPDIR="$PWD" DUMP=1
+          echo "CONFIG_PACKAGE_${{ env.PLUGIN_NAME }}=y" > .config
           make defconfig
-
-      - name: SSH connection to Actions
-        uses: lhotari/action-upterm@v1
-        if: github.event.inputs.ssh == 'true'
-        with:
-          limit-access-to-actor: true
-          wait-timeout-minutes: 5
+          echo "=== 检查包索引 ==="
+          grep -n "${{ env.PLUGIN_NAME }}" tmp/.packageinfo || { echo "::error::Makefile 未被包索引识别，请检查上方 DUMP 输出"; exit 1; }
 
       - name: Compile theme package
         run: |
-          cd openwrt
-          make tools/install -j$(nproc)
-          make toolchain/install -j$(nproc)
-          make package/feeds/luci/luci-base/host/compile -j$(nproc)
+          cd sdk
           make package/${{ env.PLUGIN_NAME }}/compile -j1 V=s
 
       - name: Organize and upload artifacts
         if: success() && !cancelled()
         run: |
           mkdir -p pkgs
-          find openwrt/bin/packages -name "${{ env.PLUGIN_NAME }}*.ipk" -exec cp {} pkgs/ \;
+          find sdk/bin/packages -name "${{ env.PLUGIN_NAME }}*.ipk" -exec cp {} pkgs/ \;
           echo "=== 编译产物 ==="
           ls -lh pkgs/
           [ -n "$(ls -A pkgs)" ] || { echo "::error::未找到生成的 .ipk 文件"; exit 1; }
@@ -142,8 +117,6 @@ jobs:
         id: changelog
         run: |
           PREV_TAG=$(git tag -l "OpenWRT21.02-*" --sort=-creatordate | grep -v "^${TAG}$" | head -n1 || true)
-          echo "上一个 tag: ${PREV_TAG:-无}"
-
           {
             echo "适用于 OpenWrt 21.02（Lua 版 LuCI 环境，全架构通用 all.ipk）。"
             echo ""
