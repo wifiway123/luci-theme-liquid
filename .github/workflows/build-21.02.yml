@@ -19,7 +19,6 @@ env:
   TZ: Asia/Shanghai
   PLUGIN_NAME: luci-theme-liquid
   TARGET_BRANCH: openwrt-21.02
-  SDK_URL: https://downloads.openwrt.org/releases/21.02.7/targets/x86/64/openwrt-sdk-21.02.7-x86-64_gcc-8.4.0_musl.Linux-x86_64.tar.xz
 
 jobs:
   build:
@@ -31,12 +30,27 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: |
           sudo apt-get -qq update
-          sudo apt-get -qq install -y build-essential file gawk gettext git libncurses5-dev libssl-dev python3 rsync unzip wget xz-utils zlib1g-dev
+          sudo apt-get -qq install -y build-essential curl file gawk gettext git libncurses5-dev libssl-dev python3 rsync unzip wget xz-utils zlib1g-dev
           sudo timedatectl set-timezone "$TZ"
 
       - name: Download OpenWrt 21.02.7 SDK
         run: |
-          wget -qO sdk.tar.xz "${{ env.SDK_URL }}"
+          SDK_PATH="releases/21.02.7/targets/x86/64/openwrt-sdk-21.02.7-x86-64_gcc-8.4.0_musl.Linux-x86_64.tar.xz"
+          MIRRORS="
+            https://archive.openwrt.org/${SDK_PATH}
+            https://downloads.openwrt.org/${SDK_PATH}
+            https://mirrors.tuna.tsinghua.edu.cn/openwrt/${SDK_PATH}
+          "
+          DOWNLOADED=0
+          for url in $MIRRORS; do
+            echo "尝试下载: $url"
+            if curl -fSL --connect-timeout 15 --retry 3 --retry-delay 3 "$url" -o sdk.tar.xz; then
+              DOWNLOADED=1
+              break
+            fi
+            rm -f sdk.tar.xz
+          done
+          [ "$DOWNLOADED" -eq 1 ] || { echo "::error::所有 SDK 镜像源均下载失败"; exit 1; }
           mkdir -p sdk
           tar -xf sdk.tar.xz -C sdk --strip-components=1
           rm -f sdk.tar.xz
