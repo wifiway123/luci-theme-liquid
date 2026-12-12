@@ -6,9 +6,10 @@ function index()
 end
 
 function action_save_config()
-	local http = require "luci.http"
-	local uci  = require "luci.model.uci".cursor()
-	local fs   = require "nixio.fs"
+	local http  = require "luci.http"
+	local uci   = require "luci.model.uci".cursor()
+	local fs    = require "nixio.fs"
+	local jsonc = require "luci.jsonc"
 
 	if not fs.stat("/etc/config/liquid") then
 		fs.writefile("/etc/config/liquid", "config liquid 'main'\n")
@@ -20,9 +21,13 @@ function action_save_config()
 		sec = "main"
 	end
 
+	local body = jsonc.parse(http.content() or "") or {}
 	local keys = { "mode", "accent", "accent_custom", "bing", "glass_opacity" }
 	for _, k in ipairs(keys) do
 		local val = http.formvalue(k)
+		if val == nil then
+			val = body[k]
+		end
 		if val ~= nil then
 			uci:set("liquid", sec, k, tostring(val))
 		end
