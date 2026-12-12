@@ -1,3 +1,15 @@
+body.liquid-login #liquid-login-capsules {
+  display: flex !important;
+  justify-content: center !important;
+  align-items: center !important;
+  margin-bottom: 10px !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+}
+body.liquid-login #liquid-login-capsules #liquid-color-switch {
+  display: inline-flex !important;
+  visibility: visible !important;
+}
 /*!
  * LuCI Liquid Glass Theme — cascade.css
  *
