@@ -6,9 +6,17 @@
     var a = localStorage.getItem('liquid-accent');
     var c = localStorage.getItem('liquid-accent-custom');
     var m = localStorage.getItem('liquid-theme-mode');
+    var g = localStorage.getItem('liquid-bing');
     if (a) b.setAttribute('data-liquid-accent', a);
     if (c) b.setAttribute('data-liquid-accent-custom', c);
     if (m) b.setAttribute('data-liquid-mode', m);
+    if (g === '1' || g === '0') {
+      b.setAttribute('data-liquid-bing', g);
+      if (g === '0') {
+        b.removeAttribute('data-liquid-bing-ok');
+        document.documentElement.style.setProperty('--liquid-bing', 'none');
+      }
+    }
   } catch (e) {}
 })();
 
