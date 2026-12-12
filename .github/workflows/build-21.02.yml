@@ -31,7 +31,7 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: |
           sudo apt-get -qq update
-          sudo apt-get -qq install -y build-essential gawk gettext git libncurses5-dev libssl-dev python3 unzip wget xz-utils zlib1g-dev
+          sudo apt-get -qq install -y build-essential file gawk gettext git libncurses5-dev libssl-dev python3 rsync unzip wget xz-utils zlib1g-dev
           sudo timedatectl set-timezone "$TZ"
 
       - name: Download OpenWrt 21.02.7 SDK
@@ -41,11 +41,11 @@ jobs:
           tar -xf sdk.tar.xz -C sdk --strip-components=1
           rm -f sdk.tar.xz
 
-      - name: Update LuCI feed and clone theme
+      - name: Update feeds and clone theme
         run: |
           cd sdk
-          ./scripts/feeds update luci
-          ./scripts/feeds install -a -p luci
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
           rm -rf package/${{ env.PLUGIN_NAME }}
           git clone -b ${{ env.TARGET_BRANCH }} https://github.com/${{ github.repository }}.git package/${{ env.PLUGIN_NAME }}
 
@@ -63,7 +63,7 @@ jobs:
       - name: Compile theme package
         run: |
           cd sdk
-          make package/${{ env.PLUGIN_NAME }}/compile -j1 V=s
+          make package/${{ env.PLUGIN_NAME }}/compile -j$(nproc) || make package/${{ env.PLUGIN_NAME }}/compile -j1 V=s
 
       - name: Organize and upload artifacts
         if: success() && !cancelled()
