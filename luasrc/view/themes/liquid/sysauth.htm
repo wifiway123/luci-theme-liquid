@@ -78,3 +78,43 @@
 </div>
 
 <%+themes/liquid/footer%>
+<script>
+(function(){
+  var cs=[['blue','#2f7fe0'],['magenta','#d63384'],['amber','#e8940f'],['purple','#8e44ad'],['lime','#7fb52a']];
+  function sync(w,cur){
+    var bs=w.querySelectorAll('.liquid-color-btn');
+    for(var i=0;i<bs.length;i++) bs[i].classList.toggle('active',bs[i].getAttribute('data-accent')===cur);
+  }
+  function mount(){
+    var box=document.getElementById('liquid-login-capsules');
+    if(!box) return false;
+    if(document.getElementById('liquid-color-switch')) return true;
+    var w=document.createElement('span');
+    w.id='liquid-color-switch';
+    w.className='liquid-color-switch';
+    cs.forEach(function(c){
+      var b=document.createElement('button');
+      b.type='button';
+      b.className='liquid-color-btn liquid-accent-'+c[0];
+      b.setAttribute('data-accent',c[0]);
+      b.style.background=c[1];
+      b.onclick=function(){
+        try{localStorage.setItem('liquid-accent',c[0]);}catch(e){}
+        document.documentElement.setAttribute('data-accent',c[0]);
+        if(document.body) document.body.setAttribute('data-liquid-accent',c[0]);
+        sync(w,c[0]);
+      };
+      w.appendChild(b);
+    });
+    box.appendChild(w);
+    var cur='blue';
+    try{cur=localStorage.getItem('liquid-accent')||'blue';}catch(e){}
+    sync(w,cur);
+    return true;
+  }
+  if(!mount()&&window.MutationObserver){
+    var o=new MutationObserver(function(){if(mount())o.disconnect();});
+    o.observe(document.documentElement,{childList:true,subtree:true});
+  }
+})();
+		  </script>
