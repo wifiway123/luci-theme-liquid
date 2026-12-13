@@ -5867,7 +5867,7 @@ body[data-page="admin-network-network"]
     gap: 8px !important;
   }
 }
-/* 状态概览页：网络 IPv4/IPv6 上游卡片撑满整行宽 */
+/* 状态概览页：网络 IPv4/IPv6 上游卡片撑满整行宽且标题分隔线贯通左右 */
 .cbi-section .ifacebox,
 .ifacebox {
   display: block !important;
@@ -5875,10 +5875,24 @@ body[data-page="admin-network-network"]
   max-width: 100% !important;
   min-width: 0 !important;
   margin: 0 !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
   box-sizing: border-box !important;
+  overflow: hidden !important;
 }
 .ifacebox .ifacebox-head,
 .ifacebox .ifacebox-body {
+  display: block !important;
   width: 100% !important;
+  max-width: 100% !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
   box-sizing: border-box !important;
+}
+.ifacebox .ifacebox-head::before,
+.ifacebox .ifacebox-head::after {
+  left: 0 !important;
+  right: 0 !important;
+  width: 100% !important;
+  margin: 0 !important;
 }
