@@ -5867,3 +5867,18 @@ body[data-page="admin-network-network"]
     gap: 8px !important;
   }
 }
+/* 状态概览页：网络 IPv4/IPv6 上游卡片撑满整行宽 */
+.cbi-section .ifacebox,
+.ifacebox {
+  display: block !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+}
+.ifacebox .ifacebox-head,
+.ifacebox .ifacebox-body {
+  width: 100% !important;
+  box-sizing: border-box !important;
+}
